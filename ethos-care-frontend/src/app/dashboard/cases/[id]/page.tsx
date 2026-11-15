@@ -6,7 +6,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { casesService } from "@/services/cases.service";
 import { CaseHistoryRecord, CaseRecord } from "@/types/api";
 import { useToast } from "@/components/ui/Toast";
-import { DIRECTOR_ACTIONS, latestDirectorOpinion, lifecycleOf } from "@/lib/caseLabels";
+import { DIRECTOR_ACTIONS, actionLabel, latestDirectorOpinion, lifecycleOf } from "@/lib/caseLabels";
 import { isDirector } from "@/lib/roles";
 
 /* ──────────────────────────────────────────────
@@ -167,14 +167,15 @@ export default function CaseDetailsPage() {
   }, [id]);
 
   const handleTransition = async (action: string, promptLabel?: string, presetReason?: string) => {
+    let reason = presetReason || undefined;
+    if (presetReason === undefined && promptLabel) {
+      const answer = window.prompt(promptLabel, "");
+      // «إلغاء» يلغي الإجراء نفسه — لا ينفّذه بتعليق افتراضي
+      if (answer === null) return;
+      reason = answer.trim() || undefined;
+    }
     try {
       setActionLoading(true);
-      const reason =
-        presetReason !== undefined
-          ? presetReason || undefined
-          : promptLabel && typeof window !== "undefined"
-            ? window.prompt(promptLabel, "تحديث من النظام") || "تحديث من النظام"
-            : "تحديث من النظام";
       await casesService.transition(id, action, reason);
       const [updatedCase, updatedHistory] = await Promise.all([
         casesService.getById(id),
@@ -504,7 +505,7 @@ export default function CaseDetailsPage() {
                     <div className="absolute top-1 -right-8 rtl:-left-8 w-4 h-4 rounded-full bg-primary border-4 border-surface shadow-sm"></div>
                     <div className="bg-surface-container-lowest p-4 rounded-xl border border-outline-variant/20 -mt-2">
                       <div className="flex justify-between items-start mb-2">
-                        <h4 className="font-bold text-on-surface">{item.action === 'CREATED_WITH_FAMILY' || item.action === 'CREATED' ? 'إنشاء الحالة' : `تحديث: ${item.action}`}</h4>
+                        <h4 className="font-bold text-on-surface">{actionLabel(item.action)}</h4>
                         <span className="text-xs font-bold text-on-surface-variant bg-surface-container px-2 py-1 rounded-md">
                           {new Date(item.performedAt).toLocaleString("ar-EG")}
                         </span>

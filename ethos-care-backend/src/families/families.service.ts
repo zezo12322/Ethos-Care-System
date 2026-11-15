@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateFamilyDto } from './dto/create-family.dto';
 import { UpdateFamilyDto } from './dto/update-family.dto';
@@ -123,7 +124,7 @@ export class FamiliesService {
         socialStatus: data.socialStatus || 'متزوج/ة',
         job: data.job || null,
         education: data.education || null,
-        city: data.city || 'بني سويف - المركز',
+        city: data.city || 'بني سويف',
         village: data.village || null,
         addressDetails: data.addressDetails || null,
         nationalId: nationalId || null,
@@ -131,24 +132,51 @@ export class FamiliesService {
     });
   }
 
+  /** تعديل جزئي: الحقول غير المُرسلة لا تتغيّر (Prisma يتجاهل undefined) */
   async update(id: string, data: UpdateFamilyDto) {
-    return this.prisma.family.update({
-      where: { id },
-      data: {
-        headName: data.headName,
-        membersCount: data.membersCount || 1,
-        income: data.income ? String(data.income) : '0',
-        address: data.address,
-        phone: data.phone,
-        status: data.status,
-        socialStatus: data.socialStatus,
-        job: data.job,
-        education: data.education,
-      },
-    });
+    const update: Prisma.FamilyUpdateInput = {
+      headName: data.headName,
+      membersCount: data.membersCount,
+      income: data.income === undefined ? undefined : String(data.income),
+      address: data.address,
+      phone: data.phone,
+      status: data.status,
+      socialStatus: data.socialStatus,
+      job: data.job,
+      education: data.education,
+      city: data.city,
+      village: data.village,
+      addressDetails: data.addressDetails,
+    };
+
+    if (data.nationalId !== undefined) {
+      const nationalId = data.nationalId.trim() || null;
+      if (nationalId) {
+        const owner = await this.prisma.family.findUnique({
+          where: { nationalId },
+          select: { id: true },
+        });
+        if (owner && owner.id !== id) {
+          throw new ConflictException({
+            message: 'الرقم القومي مسجّل بالفعل على ملف أسرة أخرى.',
+            familyId: owner.id,
+          });
+        }
+      }
+      update.nationalId = nationalId;
+    }
+
+    return this.prisma.family.update({ where: { id }, data: update });
   }
 
   async remove(id: string) {
+    // حذف الأسرة كان يترك حالاتها بلا أسرة (FK = SET NULL) فلا يصل إليها أحد
+    const cases = await this.prisma.case.count({ where: { familyId: id } });
+    if (cases > 0) {
+      throw new ConflictException(
+        `لا يمكن حذف ملف أسرة عليه ${cases} حالة. احذف الحالات أولًا أو أبقِ الملف.`,
+      );
+    }
     return this.prisma.family.delete({
       where: { id },
     });

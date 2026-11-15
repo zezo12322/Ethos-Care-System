@@ -12,6 +12,7 @@ import React, {
 import { familiesService } from "@/services/families.service";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/components/ui/Toast";
+import { normalizeCenter, useCenters } from "@/hooks/useCenters";
 import { CaseRecord, FamilyRecord } from "@/types/api";
 import {
   ACTIVE_STAGES,
@@ -34,6 +35,9 @@ import {
 interface EditingFamilyState {
   id: string;
   headName: string;
+  nationalId: string;
+  city: string;
+  village: string;
   membersCount: number;
   income: string;
   address: string;
@@ -48,6 +52,10 @@ const formatNumber = (value: number) =>
 
 const sanitizeCsvCell = (value: string | number | null | undefined) =>
   `"${String(value ?? "").replace(/"/g, '""')}"`;
+
+// رسالة الخادم (مثل: رقم قومي مكرر، أسرة عليها حالات)
+const apiMessage = (error: unknown) =>
+  (error as { response?: { data?: { message?: string } } }).response?.data?.message;
 
 const parseIncome = (value?: string | null) => {
   if (!value) {
@@ -85,6 +93,7 @@ export default function FamiliesPage({
   // فلاتر قادمة من لوحة المدير (عاجل / متوقفة) أو من زر "تعديل الملف" في صفحة الأسرة
   const params = use(searchParams);
   const { toast } = useToast();
+  const centers = useCenters();
   const { user } = useAuth();
   // الكول سنتر: عرض فقط — لا إضافة/تعديل/حذف
   const canManage = (user?.role ?? "") !== "CALL_CENTER";
@@ -145,9 +154,14 @@ export default function FamiliesPage({
     setEditingFamily({
       id: family.id,
       headName: family.headName,
+      nationalId: family.nationalId || "",
+      city: normalizeCenter(family.city),
+      village: family.village || "",
       membersCount: family.membersCount,
-      income: (family.income || "").replace(" ج.م", ""),
-      address: family.address || "",
+      // «غير محدد» أو «1500 ج.م» → الرقم فقط
+      income: String(parseIncome(family.income) || ""),
+      // ملف الأسرة يعرض العنوان التفصيلي أولًا
+      address: family.addressDetails || family.address || "",
       phone: family.phone || "",
       status: family.status,
     });
@@ -173,9 +187,13 @@ export default function FamiliesPage({
     try {
       await familiesService.update(editingFamily.id, {
         headName: editingFamily.headName,
+        nationalId: editingFamily.nationalId.trim(),
+        city: editingFamily.city,
+        village: editingFamily.village.trim(),
         membersCount: editingFamily.membersCount,
         income: editingFamily.income,
         address: editingFamily.address,
+        addressDetails: editingFamily.address,
         phone: editingFamily.phone,
         status: editingFamily.status,
       });
@@ -185,7 +203,7 @@ export default function FamiliesPage({
       refreshFamilies();
     } catch (updateError) {
       console.error(updateError);
-      toast("حدث خطأ أثناء تعديل بيانات الأسرة", "error");
+      toast(apiMessage(updateError) ?? "حدث خطأ أثناء تعديل بيانات الأسرة", "error");
     }
   };
 
@@ -199,7 +217,7 @@ export default function FamiliesPage({
       refreshFamilies();
     } catch (deleteError) {
       console.error(deleteError);
-      toast("تعذر حذف ملف الأسرة الآن.", "error");
+      toast(apiMessage(deleteError) ?? "تعذر حذف ملف الأسرة الآن.", "error");
     }
   };
 
@@ -673,7 +691,7 @@ export default function FamiliesPage({
 
       {isEditModalOpen && editingFamily && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 leading-relaxed shadow-xl animate-scale-in">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 leading-relaxed shadow-xl animate-scale-in">
             <div className="mb-6 flex items-center justify-between">
               <h3 className="text-xl font-bold">تعديل بيانات الأسرة</h3>
               <button
@@ -698,6 +716,58 @@ export default function FamiliesPage({
                   }
                   className="w-full rounded-xl border border-outline-variant/50 bg-surface-container-lowest px-3 py-2 outline-none focus:border-primary"
                 />
+              </div>
+              <div>
+                <label className="mb-2 block text-sm font-bold">الرقم القومي</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={14}
+                  dir="ltr"
+                  value={editingFamily.nationalId}
+                  onChange={(event) =>
+                    setEditingFamily({
+                      ...editingFamily,
+                      nationalId: event.target.value.replace(/D/g, ""),
+                    })
+                  }
+                  className="w-full rounded-xl border border-outline-variant/50 bg-surface-container-lowest px-3 py-2 text-left outline-none focus:border-primary"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="mb-2 block text-sm font-bold">المركز</label>
+                  <select
+                    value={editingFamily.city}
+                    onChange={(event) =>
+                      setEditingFamily({ ...editingFamily, city: event.target.value })
+                    }
+                    className="w-full rounded-xl border border-outline-variant/50 bg-surface-container-lowest px-3 py-2 outline-none focus:border-primary"
+                  >
+                    {/* قيمة قديمة خارج القائمة تبقى ظاهرة حتى تُصحَّح */}
+                    {!centers.includes(editingFamily.city) && (
+                      <option value={editingFamily.city}>
+                        {editingFamily.city || "اختر المركز"}
+                      </option>
+                    )}
+                    {centers.map((center) => (
+                      <option key={center} value={center}>
+                        {center}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-2 block text-sm font-bold">القرية</label>
+                  <input
+                    type="text"
+                    value={editingFamily.village}
+                    onChange={(event) =>
+                      setEditingFamily({ ...editingFamily, village: event.target.value })
+                    }
+                    className="w-full rounded-xl border border-outline-variant/50 bg-surface-container-lowest px-3 py-2 outline-none focus:border-primary"
+                  />
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>

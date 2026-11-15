@@ -24,7 +24,9 @@ export default function ServiceWorkerRegistrar() {
     }
 
     const register = () => {
-      navigator.serviceWorker.register("/sw.js").catch(() => {
+      // رقم البناء في الرابط → service worker وكاش جديدان مع كل نشر
+      const build = process.env.NEXT_PUBLIC_BUILD_ID ?? "v1";
+      navigator.serviceWorker.register(`/sw.js?v=${build}`).catch(() => {
         /* non-fatal */
       });
     };

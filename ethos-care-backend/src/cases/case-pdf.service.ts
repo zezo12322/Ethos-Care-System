@@ -5,13 +5,21 @@ import type { CasesService } from './cases.service';
 
 type CaseReportRecord = Awaited<ReturnType<CasesService['findOne']>>;
 
+// نفس تسميات الواجهة (lib/caseLabels.ts)
 const LIFECYCLE_LABELS: Record<string, string> = {
-  DRAFT: 'مسودة',
-  REVIEW: 'مراجعة',
-  FIELD_VERIFICATION: 'تحقق ميداني',
-  APPROVED: 'موافقة',
+  DRAFT: 'مع الباحث',
+  REVIEW: 'بانتظار قرار المدير',
+  FIELD_VERIFICATION: 'تحقق ميداني (قديم)',
+  APPROVED: 'معتمدة',
   EXECUTION: 'تنفيذ',
   COMPLETED: 'مكتمل',
+  REJECTED: 'مرفوضة',
+};
+
+const DIRECTOR_ACTIONS: Record<string, string> = {
+  approve: 'اعتماد',
+  reject: 'رفض',
+  return_to_draft: 'إعادة للباحث',
 };
 
 const DECISION_LABELS: Record<string, string> = {
@@ -99,6 +107,33 @@ export class CasePdfService {
     const support = this.getRecord(formData?.support);
 
     const familyMembers = this.getArray(family.members);
+    // محمول/وظيفة الأفراد وبنود السكن التفصيلية أُزيلت من الاستمارة:
+    // تُطبع فقط لو الحالة (قديمة) فيها قيمة فعلًا.
+    const memberHas = (key: string) =>
+      familyMembers.some((member) =>
+        this.getString(this.getRecord(member)[key]),
+      );
+    const showMemberMobile = memberHas('mobile');
+    const showMemberJob = memberHas('job');
+    const legacyHousingTags = (
+      [
+        ['السقف', housing.roof],
+        ['الأرضية', housing.floor],
+        ['المدخل', housing.entrance],
+        ['الحوائط', housing.walls],
+        ['وسيلة المواصلات', housing.transport],
+      ] as Array<[string, unknown]>
+    )
+      .map(([label, values]): [string, unknown[]] => [
+        label,
+        this.getArray(values),
+      ])
+      .filter(([, values]) => values.length);
+
+    // «رأي المدير» = آخر قرار له في سجل الحالة مع تعليقه (نفس منطق الواجهة)
+    const directorOpinion = [...(caseData.history ?? [])]
+      .filter((entry) => entry.action in DIRECTOR_ACTIONS)
+      .sort((a, b) => b.performedAt.getTime() - a.performedAt.getTime())[0];
     const possessionItems = this.getArray(possessions.items).filter((item) => {
       const itemRecord = this.getRecord(item);
       return (
@@ -368,9 +403,9 @@ export class CasePdfService {
                 'الرقم القومي',
                 'السن',
                 'النوع',
-                'المحمول',
+                ...(showMemberMobile ? ['المحمول'] : []),
                 'التعليم',
-                'الوظيفة',
+                ...(showMemberJob ? ['الوظيفة'] : []),
                 'الدخل الشهري',
               ],
               familyMembers.map((member) => {
@@ -381,9 +416,11 @@ export class CasePdfService {
                   this.valueOf(memberRecord.nationalId),
                   this.valueOf(memberRecord.age),
                   this.valueOf(memberRecord.gender),
-                  this.valueOf(memberRecord.mobile),
+                  ...(showMemberMobile
+                    ? [this.valueOf(memberRecord.mobile)]
+                    : []),
                   this.valueOf(memberRecord.education),
-                  this.valueOf(memberRecord.job),
+                  ...(showMemberJob ? [this.valueOf(memberRecord.job)] : []),
                   this.valueOf(memberRecord.monthlyIncome, '0'),
                 ];
               }),
@@ -416,13 +453,13 @@ export class CasePdfService {
             ${this.renderDetailCard('كومبيوتر', this.valueOf(housing.computer))}
             ${this.renderDetailCard('إنترنت', this.valueOf(housing.internet))}
           </div>
-          <div class="grid-2" style="margin-top: 12px;">
-            ${this.renderTagCard('السقف', this.getArray(housing.roof))}
-            ${this.renderTagCard('الأرضية', this.getArray(housing.floor))}
-            ${this.renderTagCard('المدخل', this.getArray(housing.entrance))}
-            ${this.renderTagCard('الحوائط', this.getArray(housing.walls))}
-            ${this.renderTagCard('وسيلة المواصلات', this.getArray(housing.transport))}
-          </div>
+          ${
+            legacyHousingTags.length
+              ? `<div class="grid-2" style="margin-top: 12px;">${legacyHousingTags
+                  .map(([label, values]) => this.renderTagCard(label, values))
+                  .join('')}</div>`
+              : ''
+          }
         `,
       )}
 
@@ -533,14 +570,14 @@ export class CasePdfService {
           </div>
           <div class="grid-2" style="margin-top: 12px;">
             ${this.renderDetailCard(
-              'قرار مسؤول إدارة الحالة',
-              this.formatManagerDecision(
-                this.getString(support.managerDecision),
-              ),
+              'رأي المدير',
+              directorOpinion
+                ? DIRECTOR_ACTIONS[directorOpinion.action]
+                : 'لم يصدر بعد',
             )}
             ${this.renderDetailCard(
-              'تعليقات مسؤول إدارة الحالة',
-              this.valueOf(support.managerComments, 'لا توجد تعليقات'),
+              'تعليق المدير',
+              this.valueOf(directorOpinion?.reason, 'بدون تعليق'),
             )}
           </div>
           ${
@@ -621,13 +658,6 @@ export class CasePdfService {
     if (priority === 'HIGH') return 'عالي';
     if (priority === 'NORMAL') return 'عادي';
     return priority;
-  }
-
-  private formatManagerDecision(value: string) {
-    if (value === 'APPROVE') return 'اعتماد';
-    if (value === 'RETURN') return 'إعادة للباحث';
-    if (value === 'REJECT') return 'رفض';
-    return 'بانتظار الاعتماد';
   }
 
   private getRecord(value: unknown): Record<string, unknown> {

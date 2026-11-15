@@ -41,6 +41,14 @@ export const lifecycleOf = (status: string) =>
   LIFECYCLE[status] ?? { label: status, color: "bg-surface-container text-on-surface-variant" };
 export const priorityOf = (priority: string) => PRIORITY[priority] ?? PRIORITY.NORMAL;
 
+const DECISION_LABELS: Record<string, string> = {
+  PENDING_DECISION: "قيد القرار",
+  APPROVED: "مقبول",
+  REJECTED: "مرفوض",
+  RETURNED_FOR_COMPLETION: "مردود للاستكمال",
+};
+export const decisionLabel = (status: string) => DECISION_LABELS[status] ?? status;
+
 export const STALE_DAYS = 7;
 export const isStale = (c: { lifecycleStatus: string; lastActionAt?: string }) =>
   isOpenCase(c) &&
@@ -59,6 +67,17 @@ export const latestDirectorOpinion = <T extends { action: string; performedAt: s
   history
     .filter((h) => h.action in DIRECTOR_ACTIONS)
     .sort((a, b) => new Date(b.performedAt).getTime() - new Date(a.performedAt).getTime())[0];
+
+// اسم الإجراء في سجل الحالة — بدل عرض الكود الإنجليزي
+const ACTION_LABELS: Record<string, string> = {
+  ...DIRECTOR_ACTIONS,
+  CREATED: "إنشاء الحالة",
+  CREATED_WITH_FAMILY: "إنشاء الحالة",
+  review: "رفع للمدير",
+  execute: "بدء التنفيذ",
+  complete: "تم التنفيذ",
+};
+export const actionLabel = (action: string) => ACTION_LABELS[action] ?? "تحديث الحالة";
 
 // وصف حركة من سجل الحالة (CaseHistory)
 export const historyText = (h: { action: string; toLifecycleStatus: string }) =>

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { searchService } from "@/services/search.service";
 import { CaseRecord, FamilyRecord } from "@/types/api";
+import { lifecycleOf } from "@/lib/caseLabels";
 
 interface ImmediateSearchResult {
   found: boolean;
@@ -155,7 +156,7 @@ export default function ImmediateSearch() {
                               </p>
                             </div>
                             <span className="shrink-0 rounded-full bg-surface-container-highest px-3 py-1 text-xs font-bold text-on-surface-variant">
-                              {c.lifecycleStatus}
+                              {lifecycleOf(c.lifecycleStatus).label}
                             </span>
                           </Link>
                         </li>

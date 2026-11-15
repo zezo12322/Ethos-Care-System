@@ -41,7 +41,7 @@ export default function DashboardGreeting() {
         {firstName ? `${greeting}، ${firstName}` : `${greeting} بك`}
       </h1>
       <p className="text-sm text-on-surface-variant">
-        دي نظرة سريعة على الحالات والأسر والعمليات — وتقدر تبحث عن أي مستفيد فورًا.
+        دي نظرة سريعة على الحالات والأسر — وتقدر تبحث عن أي مستفيد فورًا.
       </p>
     </div>
   );

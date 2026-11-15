@@ -94,12 +94,15 @@ export default function CasePrintPage() {
             >
               طباعة / حفظ PDF
             </button>
-            <Link
-              href={`/dashboard/cases/${caseRecord.id}/edit`}
-              className="rounded-2xl bg-tertiary/10 px-5 py-3 text-sm font-bold text-tertiary"
-            >
-              تعديل الكارت
-            </Link>
+            {/* التعديل متاح في مرحلة «مع الباحث» فقط */}
+            {caseRecord.lifecycleStatus === "DRAFT" && (
+              <Link
+                href={`/dashboard/cases/${caseRecord.id}/edit`}
+                className="rounded-2xl bg-tertiary/10 px-5 py-3 text-sm font-bold text-tertiary"
+              >
+                تعديل الكارت
+              </Link>
+            )}
             <Link
               href={`/dashboard/cases/${caseRecord.id}`}
               className="rounded-2xl bg-surface-container-low px-5 py-3 text-sm font-bold text-on-surface"

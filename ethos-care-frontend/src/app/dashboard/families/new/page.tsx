@@ -6,11 +6,13 @@ import React, { useEffect, useState } from "react";
 import { familiesService, FamilyMemberInput } from "@/services/families.service";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/components/ui/Toast";
+import { useCenters } from "@/hooks/useCenters";
 
 export default function NewFamilyPage() {
   const router = useRouter();
   const { user } = useAuth();
   const { toast } = useToast();
+  const centers = useCenters();
 
   // الكول سنتر: عرض فقط — لا يُسمح بإنشاء أسرة
   useEffect(() => {
@@ -28,7 +30,7 @@ export default function NewFamilyPage() {
     education: "",
     job: "",
     income: "",
-    city: "بني سويف - المركز",
+    city: "", // فارغ = أول مركز في جدول المواقع (يُحسم عند العرض/الإرسال)
     village: "",
     addressDetails: "",
   });
@@ -71,11 +73,13 @@ export default function NewFamilyPage() {
     
     setLoading(true);
     try {
+      const city = formData.city || centers[0];
       const family = await familiesService.create({
         ...formData,
+        city,
         membersDetails: membersData,
         membersCount: membersData.length + 1, // +1 for the head
-        address: `${formData.village} - ${formData.city}`,
+        address: `${formData.village} - ${city}`,
       });
       // الأسرة أولًا: بعد فتح الملف نكمل مباشرة بتسجيل أول حالة عليه
       toast("تم إنشاء ملف الأسرة — سجّل الحالة الآن.", "success");
@@ -175,14 +179,11 @@ export default function NewFamilyPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               <div>
                 <label className="block text-sm font-bold mb-2">المركز</label>
-                <select name="city" value={formData.city} onChange={handleChange} className="w-full bg-surface-container-low border border-outline-variant/50 rounded-xl py-2.5 px-4 outline-none focus:border-primary">
-                  <option value="بني سويف - المركز">بني سويف - المركز</option>
-                  <option value="الواسطى">الواسطى</option>
-                  <option value="ناصر">ناصر</option>
-                  <option value="اهناسيا">اهناسيا</option>
-                  <option value="ببا">ببا</option>
-                  <option value="الفشن">الفشن</option>
-                  <option value="سمسطا">سمسطا</option>
+                <select name="city" value={formData.city || centers[0]} onChange={handleChange} className="w-full bg-surface-container-low border border-outline-variant/50 rounded-xl py-2.5 px-4 outline-none focus:border-primary">
+                  {/* نفس أسماء جدول المواقع — وإلا ظهرت استمارة الحالة بلا مركز */}
+                  {centers.map((center) => (
+                    <option key={center} value={center}>{center}</option>
+                  ))}
                 </select>
               </div>
               <div>

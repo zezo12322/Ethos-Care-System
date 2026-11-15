@@ -3,6 +3,11 @@ import { NotFoundException } from '@nestjs/common';
 import { CasesService } from './cases.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+/** بيانات أول نداء على mock — مُنمَّطة بدل any */
+const firstData = (mock: jest.Mock) =>
+  ((mock.mock.calls as unknown[][])[0][0] as { data: Record<string, unknown> })
+    .data;
+
 describe('CasesService', () => {
   let service: CasesService;
 
@@ -126,6 +131,120 @@ describe('CasesService', () => {
     expect(prisma.familyMember.createMany).toHaveBeenCalledWith({
       data: [expect.objectContaining({ name: 'Child', familyId: 'family-1' })],
     });
+  });
+
+  it('records the creator and assigns the case to the researcher', async () => {
+    prisma.family.findUnique.mockResolvedValue({ id: 'family-1' });
+    prisma.family.update.mockResolvedValue({ id: 'family-1' });
+    prisma.case.create.mockResolvedValue({ id: 'case-5' });
+    prisma.caseHistory.create.mockResolvedValue({});
+    const researcher = {
+      id: 'user-1',
+      role: 'CASE_WORKER',
+      name: 'باحث',
+      email: 'r@example.org',
+    };
+
+    await service.create(
+      { applicantName: 'Head', caseType: 'دعم', familyId: 'family-1' },
+      researcher,
+    );
+
+    expect(firstData(prisma.case.create).assignedToId).toBe('user-1');
+    expect(firstData(prisma.caseHistory.create).performedById).toBe('user-1');
+  });
+
+  it('does not assign a case created by a volunteer', async () => {
+    prisma.family.findUnique.mockResolvedValue({ id: 'family-1' });
+    prisma.family.update.mockResolvedValue({ id: 'family-1' });
+    prisma.case.create.mockResolvedValue({ id: 'case-6' });
+    prisma.caseHistory.create.mockResolvedValue({});
+
+    await service.create(
+      { applicantName: 'Head', caseType: 'دعم', familyId: 'family-1' },
+      {
+        id: 'user-2',
+        role: 'VOLUNTEER',
+        name: 'متطوع',
+        email: 'v@example.org',
+      },
+    );
+
+    expect(firstData(prisma.case.create).assignedToId).toBeUndefined();
+  });
+
+  it('writes a corrected head name from the form onto the family', async () => {
+    prisma.family.findUnique.mockResolvedValue({ id: 'family-1' });
+    prisma.family.update.mockResolvedValue({ id: 'family-1' });
+    prisma.case.create.mockResolvedValue({ id: 'case-10' });
+    prisma.caseHistory.create.mockResolvedValue({});
+
+    await service.create({
+      applicantName: 'الاسم المصحح',
+      caseType: 'دعم',
+      familyId: 'family-1',
+      formData: { person: { fullName: ' الاسم المصحح ' } },
+    });
+
+    expect(firstData(prisma.family.update).headName).toBe('الاسم المصحح');
+  });
+
+  it('writes a form national ID onto a family that has none', async () => {
+    prisma.family.findUnique.mockImplementation(
+      ({ where }: { where: { id?: string; nationalId?: string } }) =>
+        Promise.resolve(
+          where.nationalId ? null : { id: 'family-1', nationalId: null },
+        ),
+    );
+    prisma.family.update.mockResolvedValue({ id: 'family-1' });
+    prisma.case.create.mockResolvedValue({ id: 'case-7' });
+    prisma.caseHistory.create.mockResolvedValue({});
+
+    await service.create({
+      applicantName: 'Head',
+      caseType: 'دعم',
+      familyId: 'family-1',
+      formData: { person: { nationalId: '29001011234567' } },
+    });
+
+    expect(firstData(prisma.family.update).nationalId).toBe('29001011234567');
+  });
+
+  it('never steals a national ID registered to another family', async () => {
+    prisma.family.findUnique.mockImplementation(
+      ({ where }: { where: { id?: string; nationalId?: string } }) =>
+        Promise.resolve(
+          where.nationalId
+            ? { id: 'family-2' }
+            : { id: 'family-1', nationalId: null },
+        ),
+    );
+    prisma.family.update.mockResolvedValue({ id: 'family-1' });
+    prisma.case.create.mockResolvedValue({ id: 'case-8' });
+    prisma.caseHistory.create.mockResolvedValue({});
+
+    await service.create({
+      applicantName: 'Head',
+      caseType: 'دعم',
+      familyId: 'family-1',
+      formData: { person: { nationalId: '29001011234567' } },
+    });
+
+    expect(firstData(prisma.family.update).nationalId).toBeUndefined();
+  });
+
+  it('stamps activity when a case is edited', async () => {
+    prisma.case.findUnique.mockResolvedValue({
+      familyId: 'family-1',
+      assignedToId: null,
+    });
+    prisma.family.findUnique.mockResolvedValue({ id: 'family-1' });
+    prisma.family.update.mockResolvedValue({ id: 'family-1' });
+    prisma.case.update.mockResolvedValue({ id: 'case-1' });
+
+    await service.update('case-1', { description: 'تحديث' });
+
+    expect(firstData(prisma.case.update).lastActionAt).toBeInstanceOf(Date);
   });
 
   it('auto-links an unlinked case to a family on update', async () => {

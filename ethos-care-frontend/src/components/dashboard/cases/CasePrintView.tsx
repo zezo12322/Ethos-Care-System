@@ -2,20 +2,11 @@
 
 import React from "react";
 import { CaseRecord } from "@/types/api";
-import { DIRECTOR_ACTIONS, latestDirectorOpinion } from "@/lib/caseLabels";
+import { DIRECTOR_ACTIONS, latestDirectorOpinion, lifecycleOf } from "@/lib/caseLabels";
 
 interface CasePrintViewProps {
   caseRecord: CaseRecord;
 }
-
-const LIFECYCLE_LABELS: Record<string, string> = {
-  DRAFT: "مسودة",
-  REVIEW: "مراجعة",
-  FIELD_VERIFICATION: "تحقق ميداني",
-  APPROVED: "موافقة",
-  EXECUTION: "تنفيذ",
-  COMPLETED: "مكتمل",
-};
 
 const DECISION_LABELS: Record<string, string> = {
   PENDING_DECISION: "قيد القرار",
@@ -80,6 +71,19 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
   const formData = caseRecord.formData;
   const directorOpinion = latestDirectorOpinion(caseRecord.history);
   const familyMembers = formData?.family?.members ?? [];
+  // محمول/وظيفة الأفراد وبنود السكن التفصيلية أُزيلت من الاستمارة:
+  // تُطبع فقط لو الحالة (قديمة) فيها قيمة فعلًا.
+  const showMemberMobile = familyMembers.some((member) => member.mobile);
+  const showMemberJob = familyMembers.some((member) => member.job);
+  const legacyHousingTags = (
+    [
+      ["السقف", formData?.housing?.roof],
+      ["الأرضية", formData?.housing?.floor],
+      ["المدخل", formData?.housing?.entrance],
+      ["الحوائط", formData?.housing?.walls],
+      ["وسيلة المواصلات", formData?.housing?.transport],
+    ] as Array<[string, string[] | undefined]>
+  ).filter(([, values]) => values?.length);
   const possessionItems = formData?.possessions?.items ?? [];
   const selectedSupportItems =
     formData?.support?.items?.filter((item) => item.selected) ?? [];
@@ -118,7 +122,7 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
           <div className="rounded-2xl bg-surface-container-low px-4 py-3">
             <div className="text-xs text-on-surface-variant">الحالة التشغيلية</div>
             <div className="mt-1 text-sm font-bold text-on-surface">
-              {labelOf(LIFECYCLE_LABELS, caseRecord.lifecycleStatus)}
+              {lifecycleOf(caseRecord.lifecycleStatus).label}
             </div>
           </div>
           <div className="rounded-2xl bg-surface-container-low px-4 py-3">
@@ -221,9 +225,9 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
                   <th className="px-4 py-3 font-bold">الرقم القومي</th>
                   <th className="px-4 py-3 font-bold">السن</th>
                   <th className="px-4 py-3 font-bold">النوع</th>
-                  <th className="px-4 py-3 font-bold">المحمول</th>
+                  {showMemberMobile && <th className="px-4 py-3 font-bold">المحمول</th>}
                   <th className="px-4 py-3 font-bold">التعليم</th>
-                  <th className="px-4 py-3 font-bold">الوظيفة</th>
+                  {showMemberJob && <th className="px-4 py-3 font-bold">الوظيفة</th>}
                   <th className="px-4 py-3 font-bold">الدخل الشهري</th>
                 </tr>
               </thead>
@@ -235,9 +239,13 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
                     <td className="px-4 py-3">{member.nationalId || "غير محدد"}</td>
                     <td className="px-4 py-3">{member.age || "غير محدد"}</td>
                     <td className="px-4 py-3">{member.gender || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.mobile || "غير محدد"}</td>
+                    {showMemberMobile && (
+                      <td className="px-4 py-3">{member.mobile || "غير محدد"}</td>
+                    )}
                     <td className="px-4 py-3">{member.education || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.job || "غير محدد"}</td>
+                    {showMemberJob && (
+                      <td className="px-4 py-3">{member.job || "غير محدد"}</td>
+                    )}
                     <td className="px-4 py-3">{member.monthlyIncome || "0"}</td>
                   </tr>
                 ))}
@@ -277,38 +285,28 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
             { label: "إنترنت", value: formData?.housing?.internet },
           ]}
         />
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
-          {(
-            [
-              ["السقف", formData?.housing?.roof],
-              ["الأرضية", formData?.housing?.floor],
-              ["المدخل", formData?.housing?.entrance],
-              ["الحوائط", formData?.housing?.walls],
-              ["وسيلة المواصلات", formData?.housing?.transport],
-            ] as Array<[string, string[] | undefined]>
-          ).map(([label, values]) => (
-            <div
-              key={label}
-              className="rounded-2xl border border-outline-variant/30 bg-white px-4 py-3"
-            >
-              <div className="text-xs text-on-surface-variant">{label}</div>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {(values as string[] | undefined)?.length ? (
-                  (values as string[]).map((item) => (
+        {legacyHousingTags.length > 0 && (
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {legacyHousingTags.map(([label, values]) => (
+              <div
+                key={label}
+                className="rounded-2xl border border-outline-variant/30 bg-white px-4 py-3"
+              >
+                <div className="text-xs text-on-surface-variant">{label}</div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {(values ?? []).map((item) => (
                     <span
                       key={item}
                       className="rounded-full bg-surface-container px-3 py-1 text-xs font-medium text-on-surface"
                     >
                       {item}
                     </span>
-                  ))
-                ) : (
-                  <span className="text-sm text-on-surface-variant">غير محدد</span>
-                )}
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </Section>
 
       <Section title="الحيازات">

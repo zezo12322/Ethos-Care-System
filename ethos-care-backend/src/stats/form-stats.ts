@@ -4,6 +4,12 @@
 const APPROVED_STAGES = ['APPROVED', 'EXECUTION', 'COMPLETED'];
 const REJECTED_STAGES = ['REJECTED', 'TECH_REJECTED'];
 
+// بنود نُقلت لقسم آخر بعد فصل المواد الغذائية عن الدعم الموسمي (الحالات القديمة مخزّنة بالقسم القديم)
+const ITEM_CATEGORY: Record<string, string> = {
+  'سلة غذائية': 'مواد غذائية',
+  لحوم: 'مواد غذائية',
+};
+
 export interface FormStatsCase {
   caseType: string;
   lifecycleStatus: string;
@@ -79,7 +85,7 @@ export function aggregateFormStats(cases: FormStatsCase[]) {
 
     for (const item of form.support?.items ?? []) {
       if (!item?.selected || !item.name) continue;
-      const category = item.category || 'أخرى';
+      const category = ITEM_CATEGORY[item.name] ?? (item.category || 'أخرى');
       if (!items.has(category)) items.set(category, new Map());
       bump(items.get(category)!, item.name, approved, parseCost(item.cost));
     }

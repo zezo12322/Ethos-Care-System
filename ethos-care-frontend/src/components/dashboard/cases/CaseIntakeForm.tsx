@@ -15,6 +15,8 @@ import {
   LocationRecord,
 } from "@/types/api";
 import { useOfflineDraft } from "@/hooks/useOfflineDraft";
+import { decisionLabel, lifecycleOf } from "@/lib/caseLabels";
+import { normalizeCenter } from "@/hooks/useCenters";
 import {
   readCache,
   writeCache,
@@ -155,11 +157,6 @@ const ATTACHMENT_OPTIONS = [
 ] as const;
 
 const RESIDENCY_TYPES = ["خاص", "إيجار", "منزل عائلة"] as const;
-const ROOF_OPTIONS = ["لا يوجد", "مسلح", "خشب", "صاج", "جريد"] as const;
-const FLOOR_OPTIONS = ["تراب", "أسمنت", "بلاط", "سيراميك"] as const;
-const ENTRANCE_OPTIONS = ["تراب", "أسمنت", "بلاط", "سيراميك", "رخام"] as const;
-const WALL_OPTIONS = ["طوب أحمر", "بلوك", "محارة", "دهان", "طوب لبن"] as const;
-const TRANSPORT_OPTIONS = ["سيارة", "موتوسيكل", "توك توك", "أخرى"] as const;
 
 const HOUSE_RADIO_OPTIONS: Record<string, string[]> = {
   bathroomType: ["خاص", "مشترك"],
@@ -459,6 +456,48 @@ function buildFamilyMembersFromRecord(family?: FamilyRecord | null): CaseIntakeF
   }));
 }
 
+/**
+ * ملف الأسرة هو المصدر الوحيد لبيانات رب الأسرة والأفراد: الاستمارة تقرأ منه
+ * (في الإنشاء والتعديل) وتكمّل الناقص فقط — حتى لا تكتب لقطة حالة قديمة فوق الملف.
+ */
+function withFamilyRecord(
+  formData: CaseIntakeFormData,
+  family: FamilyRecord,
+): CaseIntakeFormData {
+  // «غير محدد» قيمة افتراضية يكتبها الخادم عند إنشاء الملف، وليست بيانات
+  const real = (value?: string | null) =>
+    value && value !== "غير محدد" ? value : "";
+  const person = formData.person;
+  const members = buildFamilyMembersFromRecord(family);
+
+  return {
+    ...formData,
+    person: {
+      ...person,
+      fullName: real(family.headName) || person.fullName,
+      nationalId: real(family.nationalId) || person.nationalId,
+      mobile: real(family.phone) || person.mobile,
+      job: real(family.job) || person.job,
+      monthlyIncome: real(family.income) || person.monthlyIncome,
+      educationState: normalizeEducationState(
+        real(family.education) || person.educationState,
+      ),
+      center: normalizeCenter(real(family.city)) || person.center,
+      village: real(family.village) || person.village,
+      detailedAddress:
+        real(family.addressDetails) ||
+        real(family.address) ||
+        person.detailedAddress,
+    },
+    family: {
+      ...formData.family,
+      linkedFamilyId: family.id,
+      // حالات قديمة أسرتها بلا أفراد مسجّلين: نُبقي أفراد اللقطة
+      members: members.length ? members : formData.family.members,
+    },
+  };
+}
+
 function flattenSupportItems(): CaseIntakeSupportItem[] {
   return SUPPORT_CATALOG.flatMap(({ category, items }) =>
     items.map((name) => ({
@@ -519,7 +558,7 @@ function buildInitialFormData(
     new Set([baseDescription, existingNotes].map((v) => v.trim()).filter(Boolean)),
   ).join("\n");
 
-  return {
+  const draft: CaseFormDraft = {
     caseType: joinCaseTypes(normalizedCaseTypes),
     caseTypes: normalizedCaseTypes,
     priority: (caseRecord?.priority as CasePriority | undefined) ?? "NORMAL",
@@ -649,6 +688,10 @@ function buildInitialFormData(
       },
     },
   };
+
+  return caseRecord?.family
+    ? { ...draft, formData: withFamilyRecord(draft.formData, caseRecord.family) }
+    : draft;
 }
 
 function SectionCard({
@@ -712,11 +755,12 @@ export default function CaseIntakeForm({
   onSubmit,
   onDelete,
 }: CaseIntakeFormProps) {
+  // v2: مسودات المفتاح القديم كُتبت دون أن تُسترجع أبدًا فلا يُعتمد عليها
   const draftKey = caseRecord?.id
-    ? `case-draft-${caseRecord.id}`
+    ? `case-draft-v2-${caseRecord.id}`
     : initialFamilyId
-      ? `case-draft-new-${initialFamilyId}`
-      : "case-draft-new";
+      ? `case-draft-v2-new-${initialFamilyId}`
+      : "case-draft-v2-new";
 
   // Build the API payload from a draft. Shared by the online submit path and the
   // offline sync handler, so a queued submission is sent identically once back online.
@@ -777,8 +821,13 @@ export default function CaseIntakeForm({
 
   const { toast } = useToast();
 
+  // المسودة المحلية للحالات الجديدة فقط (المتطوع في الميدان)؛
+  // التعديل يبدأ دائمًا من بيانات الخادم وملف الأسرة الحالي.
+  const [localDraft] = useState<CaseFormDraft | null>(() =>
+    mode === "create" ? loadDraft() : null,
+  );
   const [draft, setDraft] = useState<CaseFormDraft>(() => {
-    const local = loadDraft();
+    const local = localDraft;
     if (local) {
       // حماية المسودّات القديمة المحفوظة قبل إضافة الاختيار المتعدد وعدد الغرف
       return {
@@ -828,17 +877,20 @@ export default function CaseIntakeForm({
     currentUserRole === "CEO" || currentUserRole === "ADMIN";
   const isVolunteer = currentUserRole === "VOLUNTEER";
 
-  // Auto-save draft to localStorage on every change
-  const isInitialMount = useRef(true);
+  // Auto-save: حالة جديدة فقط، وبعد أول تفاعل من المستخدم — حتى لا تُحفظ
+  // مسودة لم يكتب فيها أحد (تحميل بيانات الأسرة أو تفريغ الاستمارة بعد الإرسال).
+  const touched = useRef(false);
   useEffect(() => {
-    if (isInitialMount.current) {
-      isInitialMount.current = false;
-      return;
-    }
+    if (mode !== "create" || !touched.current) return;
     saveDraftToLocal(draft);
-  }, [draft, saveDraftToLocal]);
+  }, [draft, mode, saveDraftToLocal]);
 
+  // إعادة البناء عند تغيّر سجل الحالة فقط (بعد الحفظ) — لا عند أول عرض،
+  // وإلا مُسحت المسودة المسترجعة.
+  const builtFor = useRef(caseRecord);
   useEffect(() => {
+    if (builtFor.current === caseRecord) return;
+    builtFor.current = caseRecord;
     setDraft(buildInitialFormData(caseRecord, currentUserName));
   }, [caseRecord, currentUserName]);
 
@@ -932,10 +984,11 @@ export default function CaseIntakeForm({
       let changed = false;
       const nextMembers = current.formData.family.members.map((member) => {
         const derived = deriveBirthInfo(member.nationalId ?? "");
+        // بدون رقم قومي صالح نُبقي السن/النوع المسجّلين في ملف الأسرة (لا نمسحهما)
         const nextMember = {
           ...member,
-          age: derived?.age ?? "",
-          gender: derived?.gender ?? "",
+          age: derived?.age ?? member.age ?? "",
+          gender: derived?.gender ?? member.gender ?? "",
           educationType: isStudent(member.education) ? member.educationType : "",
           educationStage: isStudent(member.education) ? member.educationStage : "",
           schoolYear: isStudent(member.education) ? member.schoolYear : "",
@@ -1277,37 +1330,14 @@ export default function CaseIntakeForm({
   const applyFamilyRecord = useCallback((family: FamilyRecord) => {
     setDraft((current) => ({
       ...current,
-      formData: {
-        ...current.formData,
-        person: {
-          ...current.formData.person,
-          fullName: family.headName || current.formData.person.fullName,
-          nationalId: family.nationalId || current.formData.person.nationalId,
-          mobile: family.phone || current.formData.person.mobile,
-          job: family.job || current.formData.person.job,
-          monthlyIncome: family.income || current.formData.person.monthlyIncome,
-          educationState: normalizeEducationState(
-            family.education || current.formData.person.educationState,
-          ),
-          center: family.city || current.formData.person.center,
-          village: family.village || current.formData.person.village,
-          detailedAddress:
-            family.addressDetails ||
-            family.address ||
-            current.formData.person.detailedAddress,
-        },
-        family: {
-          ...current.formData.family,
-          linkedFamilyId: family.id,
-          members: buildFamilyMembersFromRecord(family),
-        },
-      },
+      formData: withFamilyRecord(current.formData, family),
     }));
   }, []);
 
   // حالة جديدة من ملف أسرة: نحمّل بيانات الأسرة وأفرادها من الخادم
+  // (إلا لو استُرجعت مسودة محلية — فيها ما كتبه المستخدم فوق بيانات الأسرة)
   useEffect(() => {
-    if (mode !== "create" || !initialFamilyId) return;
+    if (mode !== "create" || !initialFamilyId || localDraft) return;
     let cancelled = false;
     familiesService
       .getById(initialFamilyId)
@@ -1330,7 +1360,7 @@ export default function CaseIntakeForm({
     return () => {
       cancelled = true;
     };
-  }, [mode, initialFamilyId, applyFamilyRecord]);
+  }, [mode, initialFamilyId, localDraft, applyFamilyRecord]);
 
 
   const updateFamilyMember = (
@@ -1471,6 +1501,7 @@ export default function CaseIntakeForm({
     if (mode === "create" && !isOnline) {
       queueSubmission(draft);
       clearLocalDraft();
+      touched.current = false;
       setDraft(buildInitialFormData(undefined, currentUserName));
       toast(
         "لا يوجد اتصال — تم حفظ الحالة محليًا وسيتم إرسالها تلقائيًا عند عودة الإنترنت.",
@@ -1484,12 +1515,16 @@ export default function CaseIntakeForm({
       await onSubmit(payload);
       clearLocalDraft();
       // لو الصفحة بقيت مفتوحة بعد الإنشاء (المتطوع) نبدأ استمارة جديدة فارغة
-      if (mode === "create") setDraft(buildInitialFormData(undefined, currentUserName));
+      if (mode === "create") {
+        touched.current = false;
+        setDraft(buildInitialFormData(undefined, currentUserName));
+      }
     } catch (error) {
       // A genuine network failure while nominally "online": queue it instead of losing it.
       if (mode === "create" && isNetworkError(error)) {
         queueSubmission(draft);
         clearLocalDraft();
+        touched.current = false;
         setDraft(buildInitialFormData(undefined, currentUserName));
         toast(
           "تعذّر الإرسال الآن — تم حفظ الحالة محليًا وستُرسل تلقائيًا عند عودة الإنترنت.",
@@ -1540,7 +1575,16 @@ export default function CaseIntakeForm({
   };
 
   return (
-    <form onSubmit={submitForm} className="space-y-6">
+    <form
+      onSubmit={submitForm}
+      onPointerDownCapture={() => {
+        touched.current = true;
+      }}
+      onKeyDownCapture={() => {
+        touched.current = true;
+      }}
+      className="space-y-6"
+    >
       {/* Offline / Sync Status Bar */}
       <SyncStatusBar
         syncStatus={syncStatus}
@@ -2056,10 +2100,19 @@ export default function CaseIntakeForm({
                     <span className="mb-2 block text-sm font-bold text-on-surface">
                       السن
                     </span>
+                    {/* يُحسب من الرقم القومي؛ يُكتب يدويًا لو الرقم غير متاح */}
                     <input
-                      disabled
+                      inputMode="numeric"
+                      disabled={Boolean(deriveBirthInfo(member.nationalId ?? ""))}
                       value={member.age ?? ""}
-                      className="w-full rounded-2xl border border-outline-variant/40 bg-surface-container-low py-3 px-4 text-sm text-on-surface"
+                      onChange={(event) =>
+                        updateFamilyMember(
+                          member.id,
+                          "age",
+                          event.target.value.replace(/\D/g, ""),
+                        )
+                      }
+                      className="w-full rounded-2xl border border-outline-variant/40 bg-white py-3 px-4 text-sm text-on-surface outline-none focus:border-primary disabled:bg-surface-container-low"
                     />
                   </label>
                   <label className="xl:col-span-1">
@@ -2072,30 +2125,7 @@ export default function CaseIntakeForm({
                       className="w-full rounded-2xl border border-outline-variant/40 bg-surface-container-low py-3 px-4 text-sm text-on-surface"
                     />
                   </label>
-                  <label className="xl:col-span-2">
-                    <span className="mb-2 block text-sm font-bold text-on-surface">
-                      المحمول
-                    </span>
-                    <input
-                      value={member.mobile ?? ""}
-                      onChange={(event) =>
-                        updateFamilyMember(member.id, "mobile", event.target.value)
-                      }
-                      className="w-full rounded-2xl border border-outline-variant/40 bg-white py-3 px-4 text-sm outline-none focus:border-primary"
-                    />
-                  </label>
-                  <label className="xl:col-span-2">
-                    <span className="mb-2 block text-sm font-bold text-on-surface">
-                      الوظيفة
-                    </span>
-                    <input
-                      value={member.job ?? ""}
-                      onChange={(event) =>
-                        updateFamilyMember(member.id, "job", event.target.value)
-                      }
-                      className="w-full rounded-2xl border border-outline-variant/40 bg-white py-3 px-4 text-sm outline-none focus:border-primary"
-                    />
-                  </label>
+                  {/* المحمول والوظيفة لرب الأسرة فقط؛ قيم الأفراد القديمة تبقى محفوظة دون عرض */}
                   <label className="xl:col-span-1">
                     <span className="mb-2 block text-sm font-bold text-on-surface">
                       الدخل الشهري
@@ -2288,67 +2318,7 @@ export default function CaseIntakeForm({
             </label>
           ) : null}
 
-          {[
-            [
-              "السقف",
-              draft.formData.housing.roof,
-              ROOF_OPTIONS,
-              (values: string[]) => updateHousing("roof", values),
-            ],
-            [
-              "الأرضية",
-              draft.formData.housing.floor,
-              FLOOR_OPTIONS,
-              (values: string[]) => updateHousing("floor", values),
-            ],
-            [
-              "المدخل",
-              draft.formData.housing.entrance,
-              ENTRANCE_OPTIONS,
-              (values: string[]) => updateHousing("entrance", values),
-            ],
-            [
-              "الحوائط",
-              draft.formData.housing.walls,
-              WALL_OPTIONS,
-              (values: string[]) => updateHousing("walls", values),
-            ],
-            [
-              "وسيلة المواصلات",
-              draft.formData.housing.transport,
-              TRANSPORT_OPTIONS,
-              (values: string[]) => updateHousing("transport", values),
-            ],
-          ].map(([label, values, options, onChange]) => (
-            <div key={label as string}>
-              <span className="mb-3 block text-sm font-bold text-on-surface">
-                {label as string}
-              </span>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                {(options as string[]).map((option) => (
-                  <label
-                    key={option}
-                    className="flex items-center gap-3 rounded-2xl border border-outline-variant/40 bg-surface-container-low px-4 py-3 text-sm text-on-surface"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={(values as string[]).includes(option)}
-                      onChange={() =>
-                        toggleArrayItem(
-                          values as string[],
-                          option,
-                          onChange as (nextValues: string[]) => void,
-                        )
-                      }
-                      className="h-4 w-4 accent-primary"
-                    />
-                    {option}
-                  </label>
-                ))}
-              </div>
-            </div>
-          ))}
-
+          {/* السقف/الأرضية/المدخل/الحوائط/وسيلة المواصلات أُزيلت من الاستمارة؛ قيم الحالات القديمة تبقى في formData */}
           {(Object.entries(HOUSE_RADIO_OPTIONS) as Array<
             [keyof typeof HOUSE_RADIO_OPTIONS, string[]]
           >).map(([key, options]) => (
@@ -3012,8 +2982,8 @@ export default function CaseIntakeForm({
                         {new Date(item.createdAt).toLocaleDateString("ar-EG")}
                       </td>
                       <td className="px-4 py-3">{item.caseType}</td>
-                      <td className="px-4 py-3">{item.lifecycleStatus}</td>
-                      <td className="px-4 py-3">{item.decisionStatus}</td>
+                      <td className="px-4 py-3">{lifecycleOf(item.lifecycleStatus).label}</td>
+                      <td className="px-4 py-3">{decisionLabel(item.decisionStatus)}</td>
                     </tr>
                   ))
                 )}

@@ -76,6 +76,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const login = useCallback((token: string, userData: AppUser) => {
     Cookies.set("access_token", token, { expires: 1 });
+    // وإلا بقي دور الحساب السابق في الكاش ووجّه المستخدم الجديد لصفحة غلط
+    writeCachedUser(userData);
     setUser(userData);
     setLoading(false);
   }, []);
