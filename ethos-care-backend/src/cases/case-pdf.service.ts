@@ -5,13 +5,21 @@ import type { CasesService } from './cases.service';
 
 type CaseReportRecord = Awaited<ReturnType<CasesService['findOne']>>;
 
+// نفس تسميات الواجهة (lib/caseLabels.ts)
 const LIFECYCLE_LABELS: Record<string, string> = {
-  DRAFT: 'مسودة',
-  REVIEW: 'مراجعة',
-  FIELD_VERIFICATION: 'تحقق ميداني',
-  APPROVED: 'موافقة',
+  DRAFT: 'مع الباحث',
+  REVIEW: 'بانتظار قرار المدير',
+  FIELD_VERIFICATION: 'تحقق ميداني (قديم)',
+  APPROVED: 'معتمدة',
   EXECUTION: 'تنفيذ',
   COMPLETED: 'مكتمل',
+  REJECTED: 'مرفوضة',
+};
+
+const DIRECTOR_ACTIONS: Record<string, string> = {
+  approve: 'اعتماد',
+  reject: 'رفض',
+  return_to_draft: 'إعادة للباحث',
 };
 
 const DECISION_LABELS: Record<string, string> = {
@@ -99,6 +107,53 @@ export class CasePdfService {
     const support = this.getRecord(formData?.support);
 
     const familyMembers = this.getArray(family.members);
+    // الاستمارة تجمع للفرد: الاسم، القرابة، السن، التعليم. باقي الأعمدة وبنود السكن
+    // التفصيلية أُزيلت منها — تُطبع فقط لو الحالة (قديمة) فيها قيمة فعلًا.
+    const memberColumns = (
+      [
+        ['name', 'الاسم', true],
+        ['relation', 'القرابة', true],
+        ['nationalId', 'الرقم القومي', false],
+        ['age', 'السن', true],
+        ['gender', 'النوع', false],
+        ['mobile', 'المحمول', false],
+        ['education', 'التعليم', true],
+        ['job', 'الوظيفة', false],
+        ['monthlyIncome', 'الدخل الشهري', false],
+      ] as Array<[string, string, boolean]>
+    ).filter(
+      ([key, , always]) =>
+        always ||
+        familyMembers.some((member) => {
+          const value = this.getString(this.getRecord(member)[key]);
+          return value !== '' && value !== '0';
+        }),
+    );
+    const legacyBathroom = (
+      [
+        ['طبيعة دورات المياه', housing.bathroomType],
+        ['حالة دورات المياه', housing.bathroomState],
+      ] as Array<[string, unknown]>
+    ).filter(([, value]) => this.getString(value));
+    const legacyHousingTags = (
+      [
+        ['السقف', housing.roof],
+        ['الأرضية', housing.floor],
+        ['المدخل', housing.entrance],
+        ['الحوائط', housing.walls],
+        ['وسيلة المواصلات', housing.transport],
+      ] as Array<[string, unknown]>
+    )
+      .map(([label, values]): [string, unknown[]] => [
+        label,
+        this.getArray(values),
+      ])
+      .filter(([, values]) => values.length);
+
+    // «رأي المدير» = آخر قرار له في سجل الحالة مع تعليقه (نفس منطق الواجهة)
+    const directorOpinion = [...(caseData.history ?? [])]
+      .filter((entry) => entry.action in DIRECTOR_ACTIONS)
+      .sort((a, b) => b.performedAt.getTime() - a.performedAt.getTime())[0];
     const possessionItems = this.getArray(possessions.items).filter((item) => {
       const itemRecord = this.getRecord(item);
       return (
@@ -362,30 +417,12 @@ export class CasePdfService {
         'بيانات أفراد الأسرة',
         familyMembers.length
           ? this.renderTable(
-              [
-                'الاسم',
-                'القرابة',
-                'الرقم القومي',
-                'السن',
-                'النوع',
-                'المحمول',
-                'التعليم',
-                'الوظيفة',
-                'الدخل الشهري',
-              ],
+              memberColumns.map(([, label]) => label),
               familyMembers.map((member) => {
                 const memberRecord = this.getRecord(member);
-                return [
-                  this.valueOf(memberRecord.name),
-                  this.valueOf(memberRecord.relation),
-                  this.valueOf(memberRecord.nationalId),
-                  this.valueOf(memberRecord.age),
-                  this.valueOf(memberRecord.gender),
-                  this.valueOf(memberRecord.mobile),
-                  this.valueOf(memberRecord.education),
-                  this.valueOf(memberRecord.job),
-                  this.valueOf(memberRecord.monthlyIncome, '0'),
-                ];
+                return memberColumns.map(([key]) =>
+                  this.valueOf(memberRecord[key]),
+                );
               }),
             )
           : `<div class="text-box">لا توجد بيانات أفراد أسرة مدخلة.</div>`,
@@ -403,8 +440,9 @@ export class CasePdfService {
                 ? this.valueOf(housing.rentAmount)
                 : 'غير منطبق',
             )}
-            ${this.renderDetailCard('طبيعة دورات المياه', this.valueOf(housing.bathroomType))}
-            ${this.renderDetailCard('حالة دورات المياه', this.valueOf(housing.bathroomState))}
+            ${legacyBathroom
+              .map(([label, value]) => this.renderDetailCard(label, value))
+              .join('')}
             ${this.renderDetailCard('الكهرباء', this.valueOf(housing.electricity))}
             ${this.renderDetailCard('عداد المياه', this.valueOf(housing.water))}
             ${this.renderDetailCard('طلمبة المياه', this.valueOf(housing.waterPump))}
@@ -416,13 +454,13 @@ export class CasePdfService {
             ${this.renderDetailCard('كومبيوتر', this.valueOf(housing.computer))}
             ${this.renderDetailCard('إنترنت', this.valueOf(housing.internet))}
           </div>
-          <div class="grid-2" style="margin-top: 12px;">
-            ${this.renderTagCard('السقف', this.getArray(housing.roof))}
-            ${this.renderTagCard('الأرضية', this.getArray(housing.floor))}
-            ${this.renderTagCard('المدخل', this.getArray(housing.entrance))}
-            ${this.renderTagCard('الحوائط', this.getArray(housing.walls))}
-            ${this.renderTagCard('وسيلة المواصلات', this.getArray(housing.transport))}
-          </div>
+          ${
+            legacyHousingTags.length
+              ? `<div class="grid-2" style="margin-top: 12px;">${legacyHousingTags
+                  .map(([label, values]) => this.renderTagCard(label, values))
+                  .join('')}</div>`
+              : ''
+          }
         `,
       )}
 
@@ -533,14 +571,14 @@ export class CasePdfService {
           </div>
           <div class="grid-2" style="margin-top: 12px;">
             ${this.renderDetailCard(
-              'قرار مسؤول إدارة الحالة',
-              this.formatManagerDecision(
-                this.getString(support.managerDecision),
-              ),
+              'رأي المدير',
+              directorOpinion
+                ? DIRECTOR_ACTIONS[directorOpinion.action]
+                : 'لم يصدر بعد',
             )}
             ${this.renderDetailCard(
-              'تعليقات مسؤول إدارة الحالة',
-              this.valueOf(support.managerComments, 'لا توجد تعليقات'),
+              'تعليق المدير',
+              this.valueOf(directorOpinion?.reason, 'بدون تعليق'),
             )}
           </div>
           ${
@@ -621,13 +659,6 @@ export class CasePdfService {
     if (priority === 'HIGH') return 'عالي';
     if (priority === 'NORMAL') return 'عادي';
     return priority;
-  }
-
-  private formatManagerDecision(value: string) {
-    if (value === 'APPROVE') return 'اعتماد';
-    if (value === 'RETURN') return 'إعادة للباحث';
-    if (value === 'REJECT') return 'رفض';
-    return 'بانتظار الاعتماد';
   }
 
   private getRecord(value: unknown): Record<string, unknown> {

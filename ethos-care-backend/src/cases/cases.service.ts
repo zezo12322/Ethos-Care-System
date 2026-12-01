@@ -33,6 +33,7 @@ export const opinionOf = (formData: unknown): string | undefined => {
     : undefined;
 };
 import { PrismaService } from '../prisma/prisma.service';
+import type { AuthUser } from '../auth/interfaces/auth-user.interface';
 import { CreateCaseDto } from './dto/create-case.dto';
 import { UpdateCaseDto } from './dto/update-case.dto';
 
@@ -214,6 +215,9 @@ export class CasesService {
         (headData as Record<string, unknown>)[key] = value;
       }
     };
+    // كل حقل تقرؤه الاستمارة من ملف الأسرة يُكتب إليه عند الحفظ — وإلا رجع
+    // التصحيح المكتوب في الاستمارة إلى القيمة القديمة عند إعادة الفتح.
+    setIfPresent('headName', person.fullName?.trim());
     setIfPresent('phone', person.mobile);
     setIfPresent('job', person.job);
     setIfPresent(
@@ -224,6 +228,17 @@ export class CasesService {
     setIfPresent('village', person.village);
     setIfPresent('education', person.educationState);
     setIfPresent('addressDetails', person.detailedAddress);
+
+    // الرقم القومي المكتوب/المصحَّح في الاستمارة يُثبَّت على الملف حتى يعمل منع
+    // التكرار — إلا لو كان مسجّلًا لأسرة أخرى (لا ننقله بصمت بين ملفّين).
+    const nationalId = (person.nationalId ?? '').trim();
+    if (nationalId) {
+      const owner = await tx.family.findUnique({
+        where: { nationalId },
+        select: { id: true },
+      });
+      if (!owner) headData.nationalId = nationalId;
+    }
 
     if (members !== null) {
       const validMembers = members.filter((m) => (m.name ?? '').trim());
@@ -244,7 +259,17 @@ export class CasesService {
     await tx.family.update({ where: { id: familyId }, data: headData });
   }
 
-  async create(createCaseDto: CreateCaseDto) {
+  /** الباحث الذي يسجّل/يعدّل/يرفع حالة غير مُسندة تصبح على اسمه (حِمل الموظفين) */
+  private claimFor(
+    user: AuthUser | undefined,
+    currentAssigneeId?: string | null,
+  ): { assignedToId?: string } {
+    return user?.role === 'CASE_WORKER' && !currentAssigneeId
+      ? { assignedToId: user.id }
+      : {};
+  }
+
+  async create(createCaseDto: CreateCaseDto, user?: AuthUser) {
     const lifecycleStatus = 'DRAFT';
     const completenessStatus = createCaseDto.nationalId
       ? 'COMPLETE'
@@ -271,6 +296,7 @@ export class CasesService {
       const newCase = await tx.case.create({
         data: {
           ...this.buildCreatePayload(createCaseDto),
+          ...this.claimFor(user),
           familyId,
           lifecycleStatus,
           completenessStatus,
@@ -284,6 +310,7 @@ export class CasesService {
           toLifecycleStatus: lifecycleStatus,
           toDecisionStatus: decisionStatus,
           action: 'CREATED',
+          performedById: user?.id,
         },
       });
 
@@ -348,6 +375,8 @@ export class CasesService {
       include: {
         family: {
           include: {
+            // الاستمارة تقرأ الأفراد من ملف الأسرة لا من لقطة الحالة
+            familyMembers: true,
             cases: {
               orderBy: {
                 createdAt: 'desc',
@@ -363,10 +392,10 @@ export class CasesService {
     return foundCase;
   }
 
-  async update(id: string, updateCaseDto: UpdateCaseDto) {
+  async update(id: string, updateCaseDto: UpdateCaseDto, user?: AuthUser) {
     const currentCase = await this.prisma.case.findUnique({
       where: { id },
-      select: { familyId: true },
+      select: { familyId: true, assignedToId: true },
     });
 
     if (!currentCase) {
@@ -417,7 +446,10 @@ export class CasesService {
         where: { id },
         data: {
           ...this.buildUpdatePayload(updateCaseDto),
+          ...this.claimFor(user, currentCase.assignedToId),
           familyId: targetFamilyId,
+          // التعديل نشاط على الحالة — حتى لا تُعدّ «متوقفة» وهي تُحدَّث
+          lastActionAt: new Date(),
           ...(recomputedCompleteness
             ? { completenessStatus: recomputedCompleteness }
             : {}),
@@ -438,7 +470,7 @@ export class CasesService {
     toDecision: string,
     action: string,
     reason?: string,
-    performedById?: string,
+    user?: AuthUser,
   ) {
     const currentCase = await this.findOne(id);
 
@@ -467,6 +499,9 @@ export class CasesService {
           lifecycleStatus: toLifecycle,
           decisionStatus: toDecision,
           lastActionAt: new Date(),
+          ...(action === 'review'
+            ? this.claimFor(user, currentCase.assignedToId)
+            : {}),
         },
       }),
       this.prisma.caseHistory.create({
@@ -478,7 +513,7 @@ export class CasesService {
           toDecisionStatus: toDecision,
           action,
           reason,
-          performedById,
+          performedById: user?.id,
         },
       }),
     ]);

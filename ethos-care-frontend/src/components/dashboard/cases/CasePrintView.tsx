@@ -1,21 +1,12 @@
 "use client";
 
 import React from "react";
-import { CaseRecord } from "@/types/api";
-import { DIRECTOR_ACTIONS, latestDirectorOpinion } from "@/lib/caseLabels";
+import { CaseIntakeFamilyMember, CaseRecord } from "@/types/api";
+import { DIRECTOR_ACTIONS, latestDirectorOpinion, lifecycleOf } from "@/lib/caseLabels";
 
 interface CasePrintViewProps {
   caseRecord: CaseRecord;
 }
-
-const LIFECYCLE_LABELS: Record<string, string> = {
-  DRAFT: "مسودة",
-  REVIEW: "مراجعة",
-  FIELD_VERIFICATION: "تحقق ميداني",
-  APPROVED: "موافقة",
-  EXECUTION: "تنفيذ",
-  COMPLETED: "مكتمل",
-};
 
 const DECISION_LABELS: Record<string, string> = {
   PENDING_DECISION: "قيد القرار",
@@ -80,6 +71,38 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
   const formData = caseRecord.formData;
   const directorOpinion = latestDirectorOpinion(caseRecord.history);
   const familyMembers = formData?.family?.members ?? [];
+  // الاستمارة تجمع للفرد: الاسم، القرابة، السن، التعليم. باقي الأعمدة وبنود السكن
+  // التفصيلية أُزيلت منها — تُطبع فقط لو الحالة (قديمة) فيها قيمة فعلًا.
+  const memberColumns = (
+    [
+      ["name", "الاسم", true],
+      ["relation", "القرابة", true],
+      ["nationalId", "الرقم القومي", false],
+      ["age", "السن", true],
+      ["gender", "النوع", false],
+      ["mobile", "المحمول", false],
+      ["education", "التعليم", true],
+      ["job", "الوظيفة", false],
+      ["monthlyIncome", "الدخل الشهري", false],
+    ] as Array<[keyof CaseIntakeFamilyMember, string, boolean]>
+  ).filter(
+    ([key, , always]) =>
+      always ||
+      familyMembers.some((member) => member[key] && member[key] !== "0"),
+  );
+  const legacyBathroom = [
+    { label: "طبيعة دورات المياه", value: formData?.housing?.bathroomType },
+    { label: "حالة دورات المياه", value: formData?.housing?.bathroomState },
+  ].filter((item) => item.value);
+  const legacyHousingTags = (
+    [
+      ["السقف", formData?.housing?.roof],
+      ["الأرضية", formData?.housing?.floor],
+      ["المدخل", formData?.housing?.entrance],
+      ["الحوائط", formData?.housing?.walls],
+      ["وسيلة المواصلات", formData?.housing?.transport],
+    ] as Array<[string, string[] | undefined]>
+  ).filter(([, values]) => values?.length);
   const possessionItems = formData?.possessions?.items ?? [];
   const selectedSupportItems =
     formData?.support?.items?.filter((item) => item.selected) ?? [];
@@ -118,7 +141,7 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
           <div className="rounded-2xl bg-surface-container-low px-4 py-3">
             <div className="text-xs text-on-surface-variant">الحالة التشغيلية</div>
             <div className="mt-1 text-sm font-bold text-on-surface">
-              {labelOf(LIFECYCLE_LABELS, caseRecord.lifecycleStatus)}
+              {lifecycleOf(caseRecord.lifecycleStatus).label}
             </div>
           </div>
           <div className="rounded-2xl bg-surface-container-low px-4 py-3">
@@ -216,29 +239,21 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
             <table className="min-w-full divide-y divide-outline-variant/20 text-right text-sm">
               <thead className="bg-surface-container-low text-on-surface-variant">
                 <tr>
-                  <th className="px-4 py-3 font-bold">الاسم</th>
-                  <th className="px-4 py-3 font-bold">القرابة</th>
-                  <th className="px-4 py-3 font-bold">الرقم القومي</th>
-                  <th className="px-4 py-3 font-bold">السن</th>
-                  <th className="px-4 py-3 font-bold">النوع</th>
-                  <th className="px-4 py-3 font-bold">المحمول</th>
-                  <th className="px-4 py-3 font-bold">التعليم</th>
-                  <th className="px-4 py-3 font-bold">الوظيفة</th>
-                  <th className="px-4 py-3 font-bold">الدخل الشهري</th>
+                  {memberColumns.map(([key, label]) => (
+                    <th key={key} className="px-4 py-3 font-bold">
+                      {label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-variant/10 bg-white">
                 {familyMembers.map((member) => (
                   <tr key={member.id}>
-                    <td className="px-4 py-3">{member.name || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.relation || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.nationalId || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.age || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.gender || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.mobile || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.education || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.job || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.monthlyIncome || "0"}</td>
+                    {memberColumns.map(([key]) => (
+                      <td key={key} className="px-4 py-3">
+                        {member[key] || "غير محدد"}
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -263,8 +278,7 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
                   ? formData?.housing?.rentAmount
                   : "غير منطبق",
             },
-            { label: "طبيعة دورات المياه", value: formData?.housing?.bathroomType },
-            { label: "حالة دورات المياه", value: formData?.housing?.bathroomState },
+            ...legacyBathroom,
             { label: "الكهرباء", value: formData?.housing?.electricity },
             { label: "عداد المياه", value: formData?.housing?.water },
             { label: "طرمبة المياه", value: formData?.housing?.waterPump },
@@ -277,38 +291,28 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
             { label: "إنترنت", value: formData?.housing?.internet },
           ]}
         />
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
-          {(
-            [
-              ["السقف", formData?.housing?.roof],
-              ["الأرضية", formData?.housing?.floor],
-              ["المدخل", formData?.housing?.entrance],
-              ["الحوائط", formData?.housing?.walls],
-              ["وسيلة المواصلات", formData?.housing?.transport],
-            ] as Array<[string, string[] | undefined]>
-          ).map(([label, values]) => (
-            <div
-              key={label}
-              className="rounded-2xl border border-outline-variant/30 bg-white px-4 py-3"
-            >
-              <div className="text-xs text-on-surface-variant">{label}</div>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {(values as string[] | undefined)?.length ? (
-                  (values as string[]).map((item) => (
+        {legacyHousingTags.length > 0 && (
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {legacyHousingTags.map(([label, values]) => (
+              <div
+                key={label}
+                className="rounded-2xl border border-outline-variant/30 bg-white px-4 py-3"
+              >
+                <div className="text-xs text-on-surface-variant">{label}</div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {(values ?? []).map((item) => (
                     <span
                       key={item}
                       className="rounded-full bg-surface-container px-3 py-1 text-xs font-medium text-on-surface"
                     >
                       {item}
                     </span>
-                  ))
-                ) : (
-                  <span className="text-sm text-on-surface-variant">غير محدد</span>
-                )}
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </Section>
 
       <Section title="الحيازات">

@@ -55,6 +55,7 @@ export interface UseOfflineDraftReturn<T> {
 /* ------------------------------------------------------------------ */
 
 const QUEUE_KEY = "ethos-offline-queue";
+const DRAFT_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -123,19 +124,22 @@ export function useOfflineDraft<T>(
     setPendingCount(readQueue().length);
   }, []);
 
-  // Try to flush queue when we come back online
+  // Flush the queue when back online — and on the next visit too (pendingCount
+  // is only known after mount, so it must be a dependency).
   useEffect(() => {
     if (isOnline && pendingCount > 0) {
       void flushQueue();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOnline]);
+  }, [isOnline, pendingCount]);
 
   // ---- Draft persistence ----
 
   const loadDraft = useCallback((): T | null => {
     const data = readJSON<{ data: T; savedAt: number }>(storageKey);
-    if (data) {
+    // ponytail: fixed 3-day expiry so an abandoned draft can't resurface with
+    // stale family data; make it an option if a caller needs another window.
+    if (data && Date.now() - data.savedAt < DRAFT_MAX_AGE_MS) {
       setLastSavedAt(data.savedAt);
       setSyncStatus("saved_locally");
       return data.data;
@@ -162,6 +166,8 @@ export function useOfflineDraft<T>(
   );
 
   const clearDraft = useCallback(() => {
+    // a pending debounced save must not rewrite the draft we are clearing
+    if (timerRef.current) clearTimeout(timerRef.current);
     localStorage.removeItem(storageKey);
     setLastSavedAt(null);
     setSyncStatus("idle");

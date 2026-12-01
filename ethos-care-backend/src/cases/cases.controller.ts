@@ -35,8 +35,8 @@ export class CasesController {
 
   @Post()
   @Roles('ADMIN', 'CEO', 'CASE_WORKER', 'VOLUNTEER')
-  create(@Body() createCaseDto: CreateCaseDto) {
-    return this.casesService.create(createCaseDto);
+  create(@Body() createCaseDto: CreateCaseDto, @CurrentUser() user: AuthUser) {
+    return this.casesService.create(createCaseDto, user);
   }
 
   @Get('queues/urgent')
@@ -102,8 +102,12 @@ export class CasesController {
 
   @Patch(':id')
   @Roles('ADMIN', 'CEO', 'CASE_WORKER')
-  update(@Param('id') id: string, @Body() updateCaseDto: UpdateCaseDto) {
-    return this.casesService.update(id, updateCaseDto);
+  update(
+    @Param('id') id: string,
+    @Body() updateCaseDto: UpdateCaseDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.casesService.update(id, updateCaseDto, user);
   }
 
   @Delete(':id')
@@ -134,7 +138,7 @@ export class CasesController {
       'PENDING_DECISION',
       'review',
       body.reason,
-      user.id,
+      user,
     );
   }
 
@@ -152,7 +156,7 @@ export class CasesController {
       'APPROVED',
       'approve',
       body.reason,
-      user.id,
+      user,
     );
   }
 
@@ -170,7 +174,7 @@ export class CasesController {
       'REJECTED',
       'reject',
       body.reason,
-      user.id,
+      user,
     );
   }
 
@@ -188,7 +192,7 @@ export class CasesController {
       'APPROVED',
       'execute',
       body.reason,
-      user.id,
+      user,
     );
   }
 
@@ -206,7 +210,7 @@ export class CasesController {
       'APPROVED',
       'complete',
       body.reason,
-      user.id,
+      user,
     );
   }
 
@@ -224,7 +228,7 @@ export class CasesController {
       'PENDING_DECISION',
       'return_to_draft',
       body.reason,
-      user.id,
+      user,
     );
   }
 }

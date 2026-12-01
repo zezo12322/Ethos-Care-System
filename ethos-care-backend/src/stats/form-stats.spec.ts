@@ -65,6 +65,30 @@ describe('aggregateFormStats', () => {
     ]);
   });
 
+  it('files legacy food items stored under «دعم موسمي» as «مواد غذائية»', () => {
+    const stats = aggregateFormStats([
+      {
+        caseType: 'مواد غذائية',
+        lifecycleStatus: 'DRAFT',
+        formData: {
+          support: {
+            items: [
+              item('دعم موسمي', 'سلة غذائية'),
+              item('دعم موسمي', 'كسوة موسمية'),
+            ],
+          },
+        },
+      },
+    ]);
+    const cats = Object.fromEntries(
+      stats.supportItems.map((g) => [g.category, g.items.map((i) => i.name)]),
+    );
+    expect(cats).toEqual({
+      'مواد غذائية': ['سلة غذائية'],
+      'دعم موسمي': ['كسوة موسمية'],
+    });
+  });
+
   it('parses free-text costs', () => {
     expect(parseCost('١٬٢٥٠ ج.م')).toBe(1250);
     expect(parseCost('')).toBe(0);

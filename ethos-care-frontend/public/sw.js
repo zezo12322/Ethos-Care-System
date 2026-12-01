@@ -9,7 +9,11 @@
  *     so authenticated data requests always hit the network and are never served stale.
  */
 
-const CACHE = "ethos-shell-v1";
+// The registrar passes the build id (?v=...), so every deploy gets its own cache
+// and "activate" below drops the previous deploy's HTML and chunks. Without this
+// the offline fallback could serve an old bundle against the new API.
+const CACHE =
+  "ethos-shell-" + (new URL(self.location.href).searchParams.get("v") || "v1");
 const PRECACHE_URLS = ["/", "/login", "/dashboard", "/offline"];
 
 self.addEventListener("install", (event) => {
