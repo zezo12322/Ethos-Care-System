@@ -107,14 +107,34 @@ export class CasePdfService {
     const support = this.getRecord(formData?.support);
 
     const familyMembers = this.getArray(family.members);
-    // محمول/وظيفة الأفراد وبنود السكن التفصيلية أُزيلت من الاستمارة:
-    // تُطبع فقط لو الحالة (قديمة) فيها قيمة فعلًا.
-    const memberHas = (key: string) =>
-      familyMembers.some((member) =>
-        this.getString(this.getRecord(member)[key]),
-      );
-    const showMemberMobile = memberHas('mobile');
-    const showMemberJob = memberHas('job');
+    // الاستمارة تجمع للفرد: الاسم، القرابة، السن، التعليم. باقي الأعمدة وبنود السكن
+    // التفصيلية أُزيلت منها — تُطبع فقط لو الحالة (قديمة) فيها قيمة فعلًا.
+    const memberColumns = (
+      [
+        ['name', 'الاسم', true],
+        ['relation', 'القرابة', true],
+        ['nationalId', 'الرقم القومي', false],
+        ['age', 'السن', true],
+        ['gender', 'النوع', false],
+        ['mobile', 'المحمول', false],
+        ['education', 'التعليم', true],
+        ['job', 'الوظيفة', false],
+        ['monthlyIncome', 'الدخل الشهري', false],
+      ] as Array<[string, string, boolean]>
+    ).filter(
+      ([key, , always]) =>
+        always ||
+        familyMembers.some((member) => {
+          const value = this.getString(this.getRecord(member)[key]);
+          return value !== '' && value !== '0';
+        }),
+    );
+    const legacyBathroom = (
+      [
+        ['طبيعة دورات المياه', housing.bathroomType],
+        ['حالة دورات المياه', housing.bathroomState],
+      ] as Array<[string, unknown]>
+    ).filter(([, value]) => this.getString(value));
     const legacyHousingTags = (
       [
         ['السقف', housing.roof],
@@ -397,32 +417,12 @@ export class CasePdfService {
         'بيانات أفراد الأسرة',
         familyMembers.length
           ? this.renderTable(
-              [
-                'الاسم',
-                'القرابة',
-                'الرقم القومي',
-                'السن',
-                'النوع',
-                ...(showMemberMobile ? ['المحمول'] : []),
-                'التعليم',
-                ...(showMemberJob ? ['الوظيفة'] : []),
-                'الدخل الشهري',
-              ],
+              memberColumns.map(([, label]) => label),
               familyMembers.map((member) => {
                 const memberRecord = this.getRecord(member);
-                return [
-                  this.valueOf(memberRecord.name),
-                  this.valueOf(memberRecord.relation),
-                  this.valueOf(memberRecord.nationalId),
-                  this.valueOf(memberRecord.age),
-                  this.valueOf(memberRecord.gender),
-                  ...(showMemberMobile
-                    ? [this.valueOf(memberRecord.mobile)]
-                    : []),
-                  this.valueOf(memberRecord.education),
-                  ...(showMemberJob ? [this.valueOf(memberRecord.job)] : []),
-                  this.valueOf(memberRecord.monthlyIncome, '0'),
-                ];
+                return memberColumns.map(([key]) =>
+                  this.valueOf(memberRecord[key]),
+                );
               }),
             )
           : `<div class="text-box">لا توجد بيانات أفراد أسرة مدخلة.</div>`,
@@ -440,8 +440,9 @@ export class CasePdfService {
                 ? this.valueOf(housing.rentAmount)
                 : 'غير منطبق',
             )}
-            ${this.renderDetailCard('طبيعة دورات المياه', this.valueOf(housing.bathroomType))}
-            ${this.renderDetailCard('حالة دورات المياه', this.valueOf(housing.bathroomState))}
+            ${legacyBathroom
+              .map(([label, value]) => this.renderDetailCard(label, value))
+              .join('')}
             ${this.renderDetailCard('الكهرباء', this.valueOf(housing.electricity))}
             ${this.renderDetailCard('عداد المياه', this.valueOf(housing.water))}
             ${this.renderDetailCard('طلمبة المياه', this.valueOf(housing.waterPump))}

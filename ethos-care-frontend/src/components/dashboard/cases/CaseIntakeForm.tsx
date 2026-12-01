@@ -159,8 +159,6 @@ const ATTACHMENT_OPTIONS = [
 const RESIDENCY_TYPES = ["خاص", "إيجار", "منزل عائلة"] as const;
 
 const HOUSE_RADIO_OPTIONS: Record<string, string[]> = {
-  bathroomType: ["خاص", "مشترك"],
-  bathroomState: ["آدمي", "غير آدمي"],
   electricity: ["لا يوجد", "ممارسة", "عداد"],
   water: ["لا يوجد", "طرمبة", "عداد"],
   waterPump: ["لا يوجد", "يوجد"],
@@ -625,8 +623,8 @@ function buildInitialFormData(
         floor: existing?.housing.floor ?? [],
         entrance: existing?.housing.entrance ?? [],
         walls: existing?.housing.walls ?? [],
-        bathroomType: existing?.housing.bathroomType ?? "خاص",
-        bathroomState: existing?.housing.bathroomState ?? "آدمي",
+        bathroomType: existing?.housing.bathroomType ?? "",
+        bathroomState: existing?.housing.bathroomState ?? "",
         electricity: existing?.housing.electricity ?? "لا يوجد",
         water: existing?.housing.water ?? "لا يوجد",
         waterPump: existing?.housing.waterPump ?? "لا يوجد",
@@ -983,20 +981,15 @@ export default function CaseIntakeForm({
     setDraft((current) => {
       let changed = false;
       const nextMembers = current.formData.family.members.map((member) => {
-        const derived = deriveBirthInfo(member.nationalId ?? "");
-        // بدون رقم قومي صالح نُبقي السن/النوع المسجّلين في ملف الأسرة (لا نمسحهما)
+        // السن يُكتب يدويًا (لا رقم قومي للأفراد في الاستمارة)؛ هنا تنظيف حقول الدراسة فقط
         const nextMember = {
           ...member,
-          age: derived?.age ?? member.age ?? "",
-          gender: derived?.gender ?? member.gender ?? "",
           educationType: isStudent(member.education) ? member.educationType : "",
           educationStage: isStudent(member.education) ? member.educationStage : "",
           schoolYear: isStudent(member.education) ? member.schoolYear : "",
         };
 
         if (
-          nextMember.age !== member.age ||
-          nextMember.gender !== member.gender ||
           nextMember.educationType !== member.educationType ||
           nextMember.educationStage !== member.educationStage ||
           nextMember.schoolYear !== member.schoolYear
@@ -1030,12 +1023,6 @@ export default function CaseIntakeForm({
       const village = current.formData.person.village;
       const nextRegion = buildRegionString(center, village);
       const nextHeadIncome = current.formData.person.monthlyIncome || "0";
-      const nextFamilyIncome = String(
-        current.formData.family.members.reduce(
-          (sum, member) => sum + toNumber(member.monthlyIncome),
-          0,
-        ),
-      );
       const nextRentExpense =
         current.formData.housing.residencyType === "إيجار"
           ? current.formData.housing.rentAmount || "0"
@@ -1044,7 +1031,6 @@ export default function CaseIntakeForm({
       const nextIncomes = {
         ...current.formData.finance.incomes,
         "دخل رب الأسرة": nextHeadIncome,
-        "دخل أفراد الأسرة": nextFamilyIncome,
       };
       const nextExpenses = {
         ...current.formData.finance.expenses,
@@ -1054,7 +1040,6 @@ export default function CaseIntakeForm({
       if (
         current.formData.person.region === nextRegion &&
         current.formData.finance.incomes["دخل رب الأسرة"] === nextHeadIncome &&
-        current.formData.finance.incomes["دخل أفراد الأسرة"] === nextFamilyIncome &&
         current.formData.finance.expenses.إيجار === nextRentExpense
       ) {
         return current;
@@ -1077,7 +1062,6 @@ export default function CaseIntakeForm({
       };
     });
   }, [
-    draft.formData.family.members,
     draft.formData.housing.rentAmount,
     draft.formData.housing.residencyType,
     draft.formData.person.center,
@@ -1198,10 +1182,6 @@ export default function CaseIntakeForm({
   const previousCases =
     caseRecord?.family?.cases?.filter((item) => item.id !== caseRecord.id) ?? [];
 
-  const membersIncomeTotal = draft.formData.family.members.reduce(
-    (sum, member) => sum + toNumber(member.monthlyIncome),
-    0,
-  );
   const studentsCount = draft.formData.family.members.filter((member) =>
     isStudent(member.education),
   ).length;
@@ -2003,7 +1983,7 @@ export default function CaseIntakeForm({
       <SectionCard
         id="family"
         title="بيانات أفراد الأسرة"
-        subtitle="كل فرد يظهر في كارت مستقل مشابه لبيانات رب الأسرة."
+        subtitle="لكل فرد: الاسم، القرابة، السن، والتعليم."
         open={sectionsOpen.family}
         onToggle={toggleSection}
         footer={
@@ -2036,7 +2016,7 @@ export default function CaseIntakeForm({
                       فرد الأسرة رقم {index + 1}
                     </h3>
                     <p className="text-sm text-on-surface-variant">
-                      بيانات شخصية، تعليم، ودخل الفرد.
+                      الاسم، القرابة، السن، والتعليم.
                     </p>
                   </div>
                   <button
@@ -2079,31 +2059,15 @@ export default function CaseIntakeForm({
                       ))}
                     </select>
                   </label>
-                  <label className="xl:col-span-2">
-                    <span className="mb-2 block text-sm font-bold text-on-surface">
-                      الرقم القومي
-                    </span>
-                    <input
-                      value={member.nationalId ?? ""}
-                      onChange={(event) =>
-                        updateFamilyMember(
-                          member.id,
-                          "nationalId",
-                          event.target.value.replace(/\D/g, ""),
-                        )
-                      }
-                      placeholder="14 رقم"
-                      className="w-full rounded-2xl border border-outline-variant/40 bg-white py-3 px-4 text-sm outline-none focus:border-primary"
-                    />
-                  </label>
+                  {/* كارت الفرد: الاسم، القرابة، السن، التعليم فقط. الرقم القومي والنوع
+                      والمحمول والوظيفة والدخل لرب الأسرة فقط — قيم الأفراد القديمة تبقى
+                      محفوظة دون عرض، ودخل الأفراد يُكتب مرة واحدة في قسم الدخل. */}
                   <label className="xl:col-span-1">
                     <span className="mb-2 block text-sm font-bold text-on-surface">
                       السن
                     </span>
-                    {/* يُحسب من الرقم القومي؛ يُكتب يدويًا لو الرقم غير متاح */}
                     <input
                       inputMode="numeric"
-                      disabled={Boolean(deriveBirthInfo(member.nationalId ?? ""))}
                       value={member.age ?? ""}
                       onChange={(event) =>
                         updateFamilyMember(
@@ -2112,35 +2076,7 @@ export default function CaseIntakeForm({
                           event.target.value.replace(/\D/g, ""),
                         )
                       }
-                      className="w-full rounded-2xl border border-outline-variant/40 bg-white py-3 px-4 text-sm text-on-surface outline-none focus:border-primary disabled:bg-surface-container-low"
-                    />
-                  </label>
-                  <label className="xl:col-span-1">
-                    <span className="mb-2 block text-sm font-bold text-on-surface">
-                      النوع
-                    </span>
-                    <input
-                      disabled
-                      value={member.gender ?? ""}
-                      className="w-full rounded-2xl border border-outline-variant/40 bg-surface-container-low py-3 px-4 text-sm text-on-surface"
-                    />
-                  </label>
-                  {/* المحمول والوظيفة لرب الأسرة فقط؛ قيم الأفراد القديمة تبقى محفوظة دون عرض */}
-                  <label className="xl:col-span-1">
-                    <span className="mb-2 block text-sm font-bold text-on-surface">
-                      الدخل الشهري
-                    </span>
-                    <input
-                      type="number"
-                      value={member.monthlyIncome ?? "0"}
-                      onChange={(event) =>
-                        updateFamilyMember(
-                          member.id,
-                          "monthlyIncome",
-                          event.target.value,
-                        )
-                      }
-                      className="w-full rounded-2xl border border-outline-variant/40 bg-white py-3 px-4 text-sm outline-none focus:border-primary"
+                      className="w-full rounded-2xl border border-outline-variant/40 bg-white py-3 px-4 text-sm text-on-surface outline-none focus:border-primary"
                     />
                   </label>
                   <label className="xl:col-span-2">
@@ -2256,9 +2192,6 @@ export default function CaseIntakeForm({
             <span className="rounded-2xl bg-surface-container-low px-4 py-2">
               عدد الطلاب: {studentsCount}
             </span>
-            <span className="rounded-2xl bg-surface-container-low px-4 py-2">
-              دخل الأفراد: {membersIncomeTotal}
-            </span>
           </div>
         </div>
       </SectionCard>
@@ -2318,15 +2251,13 @@ export default function CaseIntakeForm({
             </label>
           ) : null}
 
-          {/* السقف/الأرضية/المدخل/الحوائط/وسيلة المواصلات أُزيلت من الاستمارة؛ قيم الحالات القديمة تبقى في formData */}
+          {/* السقف/الأرضية/المدخل/الحوائط/وسيلة المواصلات/دورات المياه أُزيلت من الاستمارة؛ قيم الحالات القديمة تبقى في formData */}
           {(Object.entries(HOUSE_RADIO_OPTIONS) as Array<
             [keyof typeof HOUSE_RADIO_OPTIONS, string[]]
           >).map(([key, options]) => (
             <div key={key}>
               <span className="mb-3 block text-sm font-bold text-on-surface">
                 {{
-                  bathroomType: "طبيعة دورات المياه",
-                  bathroomState: "حالة دورات المياه",
                   electricity: "الكهرباء",
                   water: "المياه",
                   waterPump: "طرمبة المياه",
@@ -2476,7 +2407,7 @@ export default function CaseIntakeForm({
       <SectionCard
         id="finance"
         title="الدخل والمصروفات"
-        subtitle="دخل رب الأسرة والأفراد يُحسب تلقائيًا من الكروت بالأعلى."
+        subtitle="دخل رب الأسرة يُنقل تلقائيًا من بياناته بالأعلى. دخل باقي الأفراد يُكتب هنا مرة واحدة."
         open={sectionsOpen.finance}
         onToggle={toggleSection}
         footer={
@@ -2522,9 +2453,7 @@ export default function CaseIntakeForm({
                         <input
                           type="number"
                           value={value}
-                          disabled={
-                            label === "دخل رب الأسرة" || label === "دخل أفراد الأسرة"
-                          }
+                          disabled={label === "دخل رب الأسرة"}
                           onChange={(event) =>
                             updateFinance("incomes", {
                               ...draft.formData.finance.incomes,
@@ -2532,7 +2461,7 @@ export default function CaseIntakeForm({
                             })
                           }
                           className={`w-full rounded-2xl border py-3 px-4 text-sm outline-none ${
-                            label === "دخل رب الأسرة" || label === "دخل أفراد الأسرة"
+                            label === "دخل رب الأسرة"
                               ? "border-outline-variant/40 bg-surface-container-low text-on-surface"
                               : "border-outline-variant/40 bg-white focus:border-primary"
                           }`}

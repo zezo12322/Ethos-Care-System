@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { CaseRecord } from "@/types/api";
+import { CaseIntakeFamilyMember, CaseRecord } from "@/types/api";
 import { DIRECTOR_ACTIONS, latestDirectorOpinion, lifecycleOf } from "@/lib/caseLabels";
 
 interface CasePrintViewProps {
@@ -71,10 +71,29 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
   const formData = caseRecord.formData;
   const directorOpinion = latestDirectorOpinion(caseRecord.history);
   const familyMembers = formData?.family?.members ?? [];
-  // محمول/وظيفة الأفراد وبنود السكن التفصيلية أُزيلت من الاستمارة:
-  // تُطبع فقط لو الحالة (قديمة) فيها قيمة فعلًا.
-  const showMemberMobile = familyMembers.some((member) => member.mobile);
-  const showMemberJob = familyMembers.some((member) => member.job);
+  // الاستمارة تجمع للفرد: الاسم، القرابة، السن، التعليم. باقي الأعمدة وبنود السكن
+  // التفصيلية أُزيلت منها — تُطبع فقط لو الحالة (قديمة) فيها قيمة فعلًا.
+  const memberColumns = (
+    [
+      ["name", "الاسم", true],
+      ["relation", "القرابة", true],
+      ["nationalId", "الرقم القومي", false],
+      ["age", "السن", true],
+      ["gender", "النوع", false],
+      ["mobile", "المحمول", false],
+      ["education", "التعليم", true],
+      ["job", "الوظيفة", false],
+      ["monthlyIncome", "الدخل الشهري", false],
+    ] as Array<[keyof CaseIntakeFamilyMember, string, boolean]>
+  ).filter(
+    ([key, , always]) =>
+      always ||
+      familyMembers.some((member) => member[key] && member[key] !== "0"),
+  );
+  const legacyBathroom = [
+    { label: "طبيعة دورات المياه", value: formData?.housing?.bathroomType },
+    { label: "حالة دورات المياه", value: formData?.housing?.bathroomState },
+  ].filter((item) => item.value);
   const legacyHousingTags = (
     [
       ["السقف", formData?.housing?.roof],
@@ -220,33 +239,21 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
             <table className="min-w-full divide-y divide-outline-variant/20 text-right text-sm">
               <thead className="bg-surface-container-low text-on-surface-variant">
                 <tr>
-                  <th className="px-4 py-3 font-bold">الاسم</th>
-                  <th className="px-4 py-3 font-bold">القرابة</th>
-                  <th className="px-4 py-3 font-bold">الرقم القومي</th>
-                  <th className="px-4 py-3 font-bold">السن</th>
-                  <th className="px-4 py-3 font-bold">النوع</th>
-                  {showMemberMobile && <th className="px-4 py-3 font-bold">المحمول</th>}
-                  <th className="px-4 py-3 font-bold">التعليم</th>
-                  {showMemberJob && <th className="px-4 py-3 font-bold">الوظيفة</th>}
-                  <th className="px-4 py-3 font-bold">الدخل الشهري</th>
+                  {memberColumns.map(([key, label]) => (
+                    <th key={key} className="px-4 py-3 font-bold">
+                      {label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-variant/10 bg-white">
                 {familyMembers.map((member) => (
                   <tr key={member.id}>
-                    <td className="px-4 py-3">{member.name || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.relation || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.nationalId || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.age || "غير محدد"}</td>
-                    <td className="px-4 py-3">{member.gender || "غير محدد"}</td>
-                    {showMemberMobile && (
-                      <td className="px-4 py-3">{member.mobile || "غير محدد"}</td>
-                    )}
-                    <td className="px-4 py-3">{member.education || "غير محدد"}</td>
-                    {showMemberJob && (
-                      <td className="px-4 py-3">{member.job || "غير محدد"}</td>
-                    )}
-                    <td className="px-4 py-3">{member.monthlyIncome || "0"}</td>
+                    {memberColumns.map(([key]) => (
+                      <td key={key} className="px-4 py-3">
+                        {member[key] || "غير محدد"}
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -271,8 +278,7 @@ export default function CasePrintView({ caseRecord }: CasePrintViewProps) {
                   ? formData?.housing?.rentAmount
                   : "غير منطبق",
             },
-            { label: "طبيعة دورات المياه", value: formData?.housing?.bathroomType },
-            { label: "حالة دورات المياه", value: formData?.housing?.bathroomState },
+            ...legacyBathroom,
             { label: "الكهرباء", value: formData?.housing?.electricity },
             { label: "عداد المياه", value: formData?.housing?.water },
             { label: "طرمبة المياه", value: formData?.housing?.waterPump },
